@@ -40,3 +40,13 @@ site/
 .env
 .env.local
 .env.*.local
+
+# Neovim / LazyVim 专用
+# pack/ 放的是手动安装的插件（含数百 MB 二进制），不入库
+pack/
+.cache/
+# lazy.nvim 运行时产物
+lazyvim.json.lock
+# 帮助标签、编译缓存
+doc/tags
+*.luac

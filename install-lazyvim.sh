@@ -3,9 +3,47 @@
 # LazyVim 自动安装脚本
 # 支持 Linux 和 macOS 系统
 # 作者: Corner
-# 版本: 3.2.0
+# 版本: 4.0.0
+#
+# 用法:
+#   ./install-lazyvim.sh           # 安全模式：已有配置绝不覆盖
+#   ./install-lazyvim.sh --force   # 覆盖已有配置（会先备份）
+#   ./install-lazyvim.sh --help
 
 set -e  # 遇到错误立即退出
+
+# 本仓库即配置仓库，安装时从这里克隆
+REPO_URL="${LAZYVIM_REPO_URL:-git@github.com:Corner430/lazyvim-installer.git}"
+
+# 默认安全模式：不覆盖已有配置
+FORCE=0
+
+for arg in "$@"; do
+    case "$arg" in
+        --force) FORCE=1 ;;
+        --help|-h)
+            echo "LazyVim 安装脚本 v4.0.0"
+            echo
+            echo "用法: $0 [选项]"
+            echo
+            echo "  (无选项)   安装或更新配置；已有非本仓库配置时中止，不做任何修改"
+            echo "  --force    覆盖已有配置（会先备份到 ~/.config/nvim.bak.<时间戳>）"
+            echo "  --help     显示本帮助"
+            echo
+            echo "环境变量:"
+            echo "  LAZYVIM_REPO_URL  覆盖默认仓库地址"
+            echo "                    (默认 git@github.com:Corner430/lazyvim-installer.git)"
+            echo
+            echo "说明: 本脚本不会删除 ~/.local/share/nvim。插件由 lazy.nvim"
+            echo "      按 lazy-lock.json 精确恢复，首次启动会自动下载。"
+            exit 0
+            ;;
+        *)
+            echo "未知参数: $arg（用 --help 查看用法）" >&2
+            exit 1
+            ;;
+    esac
+done
 
 # 颜色定义
 RED='\033[0;31m'
@@ -308,22 +346,42 @@ install_nerd_font_macos() {
     log_success "Nerd Font 安装完成"
 }
 
-# 安装 LazyVim
+# 安装 / 更新 LazyVim 配置
+# 本仓库本身就是一份完整的 nvim 配置（仓库即配置），所以这里只做两件事：
+#   1. 新机器：克隆到 ~/.config/nvim
+#   2. 老机器：git pull 增量更新
+# 绝不删除 ~/.local/share/nvim —— 插件由 lazy.nvim 按 lazy-lock.json 精确恢复
 install_lazyvim() {
-    log_info "正在安装 LazyVim..."
+    log_info "正在安装 LazyVim 配置..."
 
-    # 备份现有配置
-    if [[ -d ~/.config/nvim ]]; then
-        log_warning "发现现有 Neovim 配置，正在备份..."
-        mv ~/.config/nvim ~/.config/nvim.bak.$(date +%Y%m%d_%H%M%S)
+    if [[ -d ~/.config/nvim/.git ]]; then
+        log_info "检测到已有配置仓库，执行 git pull 更新..."
+        if git -C ~/.config/nvim pull --ff-only; then
+            log_success "配置已更新"
+        else
+            log_warning "git pull 失败（可能存在本地改动或冲突），已跳过更新。"
+            log_warning "脚本不会删除你的配置，请手动处理冲突。"
+        fi
+        return 0
     fi
 
-    # 清理缓存
-    rm -rf ~/.local/share/nvim ~/.local/state/nvim ~/.cache/nvim 2>/dev/null || true
+    if [[ -d ~/.config/nvim ]]; then
+        if [[ "$FORCE" != "1" ]]; then
+            log_error "检测到 ~/.config/nvim 已存在，但不是本仓库的 git 克隆。"
+            log_error "为避免覆盖你的配置，安装已中止。"
+            echo
+            echo "  想保留现有配置：把本仓库 clone 到别处，手动参考 lua/ 目录。"
+            echo "  确实要覆盖：先自行备份，然后加 --force 重跑："
+            echo "      ./install-lazyvim.sh --force"
+            echo
+            exit 1
+        fi
+        local backup=~/.config/nvim.bak.$(date +%Y%m%d_%H%M%S)
+        log_warning "--force 已指定，正在备份现有配置到 $backup"
+        mv ~/.config/nvim "$backup"
+    fi
 
-    # 克隆 LazyVim 配置
-    git clone https://github.com/LazyVim/starter ~/.config/nvim
-    rm -rf ~/.config/nvim/.git
+    git clone "${REPO_URL}" ~/.config/nvim
 
     log_success "LazyVim 配置安装完成"
 }
@@ -331,14 +389,23 @@ install_lazyvim() {
 # 配置 Lazy Extras（预装推荐插件）
 # 通过 lazyvim.json 管理，与 :LazyExtras 界面中按 x 启用效果完全一致
 # 安装后可随时通过 :LazyExtras 自由启用/禁用
+#
+# 注意：lazyvim.json 随仓库分发，正常情况下已经存在。
+# 这里只作为兜底，且绝不覆盖用户已有的 extras 配置。
 configure_extras() {
-    log_info "正在配置 Lazy Extras 插件..."
-
     local json_file="$HOME/.config/nvim/lazyvim.json"
+
+    if [[ -f "$json_file" ]]; then
+        log_info "lazyvim.json 已存在，保留现有 extras（如需调整请用 :LazyExtras）"
+        return 0
+    fi
+
+    log_info "未找到 lazyvim.json，写入默认 extras..."
 
     cat > "$json_file" << 'EOF'
 {
   "extras": [
+    "lazyvim.plugins.extras.ai.claudecode",
     "lazyvim.plugins.extras.coding.mini-surround",
     "lazyvim.plugins.extras.coding.yanky",
     "lazyvim.plugins.extras.dap.core",
@@ -350,7 +417,9 @@ configure_extras() {
     "lazyvim.plugins.extras.lang.json",
     "lazyvim.plugins.extras.lang.markdown",
     "lazyvim.plugins.extras.lang.python",
+    "lazyvim.plugins.extras.lang.sql",
     "lazyvim.plugins.extras.lang.tailwind",
+    "lazyvim.plugins.extras.lang.toml",
     "lazyvim.plugins.extras.lang.typescript",
     "lazyvim.plugins.extras.ui.treesitter-context"
   ],
@@ -363,80 +432,29 @@ EOF
     log_success "Lazy Extras 插件配置完成"
 }
 
-# 配置 OSC52 剪贴板（SSH/tmux 环境）
-# 使用 Neovim 0.10+ 内置 OSC52 支持，无需第三方插件
-# LazyVim 默认已设 clipboard = "unnamedplus"，无需重复设置
+# OSC52 剪贴板配置
+# 已随仓库分发（lua/plugins/osc52.lua），脚本不再生成，避免覆盖用户自定义版本。
+# 原理：本地无 SSH 时用系统剪贴板；SSH 时由 TextYankPost 发 OSC52 序列，
+#       经 tmux client tty 写入，让你本地终端设置剪贴板。
 configure_clipboard() {
-    if [[ -z "$SSH_CLIENT" && -z "$SSH_TTY" ]]; then
-        log_info "非 SSH 环境，跳过 OSC52 剪贴板配置"
-        return 0
+    if [[ -f ~/.config/nvim/lua/plugins/osc52.lua ]]; then
+        log_info "OSC52 配置已随仓库提供，跳过生成"
+    else
+        log_warning "未找到 lua/plugins/osc52.lua —— SSH 下 yy 可能无法同步到本地剪贴板"
     fi
-
-    log_info "检测到 SSH 环境，正在配置 Neovim 内置 OSC52 剪贴板..."
-
-    mkdir -p ~/.config/nvim/lua/plugins
-
-    cat > ~/.config/nvim/lua/plugins/osc52.lua << 'LUAEOF'
--- SSH 环境下使用 Neovim 内置 OSC52 剪贴板 provider
--- Neovim 0.10+ 原生支持，无需第三方插件
--- 配合 LazyVim 默认的 clipboard = "unnamedplus"，yy 即可同步到本地终端
-return {
-  {
-    "LazyVim/LazyVim",
-    opts = function()
-      vim.g.clipboard = {
-        name = "OSC 52",
-        copy = {
-          ["+"] = require("vim.ui.clipboard.osc52").copy("+"),
-          ["*"] = require("vim.ui.clipboard.osc52").copy("*"),
-        },
-        paste = {
-          ["+"] = require("vim.ui.clipboard.osc52").paste("+"),
-          ["*"] = require("vim.ui.clipboard.osc52").paste("*"),
-        },
-      }
-    end,
-  },
-}
-LUAEOF
-
-    log_success "Neovim 内置 OSC52 剪贴板配置完成"
+    return 0
 }
 
-# 配置 Markdown 远程预览（SSH 环境）
-# marksman LSP、lint、format 等已由 lang.markdown extra 提供
-# 这里只配置远程预览的 IP 和端口（extra 没有的部分）
+# Markdown 远程预览配置
+# 已随仓库分发（lua/plugins/markdown.lua），脚本不再生成。
+# 注意：远程预览的 IP 是机器相关的，如需调整请直接改那个文件。
 configure_markdown() {
-    log_info "正在配置 Markdown 远程预览..."
-
-    mkdir -p ~/.config/nvim/lua/plugins
-
-    # 检测服务器 IP（用于远程预览）
-    local server_ip
-    server_ip=$(hostname -I 2>/dev/null | awk '{print $1}')
-    if [[ -z "$server_ip" ]]; then
-        server_ip="0.0.0.0"
+    if [[ -f ~/.config/nvim/lua/plugins/markdown.lua ]]; then
+        log_info "Markdown 远程预览配置已随仓库提供，跳过生成"
+    else
+        log_warning "未找到 lua/plugins/markdown.lua —— 远程 Markdown 预览可能不可用"
     fi
-
-    cat > ~/.config/nvim/lua/plugins/markdown.lua << LUAEOF
-return {
-  -- Markdown 远程预览（SSH 环境通过 IP:端口 在本地浏览器访问）
-  -- marksman LSP、lint、format 等已由 lang.markdown extra 提供
-  {
-    "iamcco/markdown-preview.nvim",
-    optional = true,
-    init = function()
-      vim.g.mkdp_open_to_the_world = 1
-      vim.g.mkdp_open_ip = "${server_ip}"
-      vim.g.mkdp_port = 8888
-      vim.g.mkdp_echo_preview_url = 1
-      vim.g.mkdp_browser = "echo"
-    end,
-  },
-}
-LUAEOF
-
-    log_success "Markdown 远程预览配置完成"
+    return 0
 }
 
 # 安装插件
