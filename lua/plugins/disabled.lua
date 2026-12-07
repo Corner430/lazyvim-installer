@@ -12,4 +12,7 @@ return {
 
   -- 跨文件批量搜索替换：日常用 snacks 的 grep / <leader>f 足够
   { "MagicDuck/grug-far.nvim", enabled = false },
+
+  -- Python 虚拟环境切换：当前都是单环境，需要时删掉这行重新 :Lazy sync 即可恢复
+  { "linux-cultist/venv-selector.nvim", enabled = false },
 }
